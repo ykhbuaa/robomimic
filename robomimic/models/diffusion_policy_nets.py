@@ -24,7 +24,7 @@ class SinusoidalPosEmb(nn.Module):
 class Downsample1d(nn.Module):
     def __init__(self, dim):
         super().__init__()
-        self.conv = nn.Conv1d(dim, dim, 3, 2, 1)
+        self.conv = nn.Conv1d(in_channels=dim, out_channels=dim, kernel_size=3, stride=2, padding=1)
 
     def forward(self, x):
         return self.conv(x)
@@ -33,7 +33,7 @@ class Downsample1d(nn.Module):
 class Upsample1d(nn.Module):
     def __init__(self, dim):
         super().__init__()
-        self.conv = nn.ConvTranspose1d(dim, dim, 4, 2, 1)
+        self.conv = nn.ConvTranspose1d(in_channels=dim, out_channels=dim, kernel_size=4, stride=2, padding=1)
 
     def forward(self, x):
         return self.conv(x)
@@ -82,7 +82,7 @@ class ConditionalResidualBlock1D(nn.Module):
         )
 
         # make sure dimensions compatible
-        self.residual_conv = nn.Conv1d(in_channels, out_channels, 1) \
+        self.residual_conv = nn.Conv1d(in_channels=in_channels, out_channels=out_channels, kernel_size=1) \
             if in_channels != out_channels else nn.Identity()
 
     def forward(self, x, cond):
@@ -181,7 +181,7 @@ class ConditionalUnet1D(nn.Module):
         
         final_conv = nn.Sequential(
             Conv1dBlock(start_dim, start_dim, kernel_size=kernel_size),
-            nn.Conv1d(start_dim, input_dim, 1),
+            nn.Conv1d(in_channels=start_dim, out_channels=input_dim, kernel_size=1),
         )
 
         self.diffusion_step_encoder = diffusion_step_encoder
@@ -205,44 +205,69 @@ class ConditionalUnet1D(nn.Module):
         """
         # (B,T,C)
         sample = sample.moveaxis(-1,-2)
+        # print(f"sample.shape={sample.shape}")
         # (B,C,T)
 
         # 1. time
         timesteps = timestep
+        # print(f"timestep.shape={timestep.shape}")
         if not torch.is_tensor(timesteps):
             timesteps = torch.tensor([timesteps], dtype=torch.long, device=sample.device)
         elif torch.is_tensor(timesteps) and len(timesteps.shape) == 0:
             timesteps = timesteps[None].to(sample.device)
         # broadcast to batch dimension in a way that's compatible with ONNX/Core ML
         timesteps = timesteps.expand(sample.shape[0])
+        # print(f"timestep.shape={timestep.shape}")
 
         global_feature = self.diffusion_step_encoder(timesteps)
+        # print(f"global_feature.shape={global_feature.shape}")
+        # print(f"global_cond.shape={global_cond.shape}")
 
         if global_cond is not None:
             global_feature = torch.cat([
                 global_feature, global_cond
             ], axis=-1)
-        
+        # print(f"after cat:global_feature.shape={global_feature.shape}")
         x = sample
         h = []
+        # print("*"*12)
+        # print("进入down_modules")
+        # print("*"*12)
         for idx, (resnet, resnet2, downsample) in enumerate(self.down_modules):
+            # print(f"idx={idx},x.shape={x.shape},global_feature.shape={global_feature.shape}")
             x = resnet(x, global_feature)
+            # print(f"idx={idx},x=resnet(x, global_feature).shape={x.shape}")
             x = resnet2(x, global_feature)
+            # print(f"idx={idx},x=resnet2(x, global_feature).shape={x.shape}")
             h.append(x)
             x = downsample(x)
+            # print(f"idx={idx},x = downsample(x).shape={x.shape}")
+
+        # print("进入mid_modules")
 
         for mid_module in self.mid_modules:
             x = mid_module(x, global_feature)
+            # print(f"x = mid_module(x, global_feature).shape={x.shape}")
+
+        # print("进入up_modules")
 
         for idx, (resnet, resnet2, upsample) in enumerate(self.up_modules):
             x = torch.cat((x, h.pop()), dim=1)
+            # print(f"x = torch.cat((x, h.pop()), dim=1).shape={x.shape}")
             x = resnet(x, global_feature)
+            # print(f"idx={idx},x=resnet(x, global_feature).shape={x.shape}")
             x = resnet2(x, global_feature)
+            # print(f"idx={idx},x=resnet2(x, global_feature).shape={x.shape}")
             x = upsample(x)
+            # print(f"idx={idx},x = upsample(x).shape={x.shape}")
 
+        # print("进入最后卷积阶段")
         x = self.final_conv(x)
+        # print(f"x = self.final_conv(x).shape={x.shape}")
 
         # (B,C,T)
         x = x.moveaxis(-1,-2)
+        # print("维度转换")
+        # print(f"x = x.moveaxis(-1,-2).shape={x.shape}")
         # (B,T,C)
         return x

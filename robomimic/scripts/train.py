@@ -230,6 +230,9 @@ def train(config, device, resume=False):
         log_tb=config.experiment.logging.log_tb,
         log_wandb=config.experiment.logging.log_wandb,
     )
+    print(f"shape_meta_list={shape_meta_list}")
+    print(f"env_meta_list={env_meta_list}")
+    print(f"envs={envs}")
     model = algo_factory(
         algo_name=config.algo_name,
         config=config,
